@@ -1,0 +1,145 @@
+# EcoRestore Gen Configuration
+# ============================
+
+# Data Configuration
+data:
+  dataset_name: "SEN12MS-CR"
+  bands: ["B4", "B3", "B2"]  # RGB bands (Sentinel-2)
+  roi_regions: []  # List of ROI names to download (empty = download a few default regions)
+  seasons: ["spring", "summer"]  # Seasons to include
+  download_dir: "./data/raw"
+  processed_dir: "./data/processed"
+  crop_size: 128
+  stride: 64
+  cloud_coverage_bins:
+    - [0, 0.3]
+    - [0.3, 0.6]
+    - [0.6, 1.0]
+  train_ratio: 0.7
+  val_ratio: 0.15
+  test_ratio: 0.15
+  partition_by: "roi"  # "roi" or "tile"
+  cloud_mask_method: "threshold"  # "threshold" or "detector"
+  cloud_threshold: 0.2  # For threshold-based cloud detection
+  reflectance_clip: [0, 10000]  # DN range before scaling
+  normalize_method: "minmax"  # "minmax" or "standardize"
+
+# Model Configuration
+model:
+  # DDPM Architecture
+  image_size: 128
+  in_channels: 3
+  out_channels: 3
+  base_channels: 128
+  channel_mult: [1, 2, 4, 8]
+  num_res_blocks: 2
+  attention_resolutions: [16, 8]
+  dropout: 0.1
+  use_scale_shift_norm: true
+  resblock_updown: true
+  use_fp16: false
+  
+  # Conditioning
+  condition_on_mask: true  # Variant B: explicit spatial conditioning
+  mask_channels: 1
+  condition_on_image: true  # Partial observation as condition
+  
+  # Diffusion
+  diffusion_steps: 1000
+  noise_schedule: "cosine"  # "linear" or "cosine"
+  timestep_respacing: ""  # e.g., "ddim250" for DDIM sampling
+  learn_sigma: false
+  sigma_small: false
+  
+  # Loss
+  loss_type: "mse"  # "mse" or "l1"
+  use_preservation_loss: false  # Variant C: preservation outside clouds
+  preservation_loss_weight: 1.0
+  preservation_loss_type: "l1"  # "l1" or "mse"
+
+# Training Configuration
+training:
+  batch_size: 16
+  learning_rate: 1e-4
+  weight_decay: 0.0
+  ema_rate: 0.9999
+  ema_start_step: 0
+  gradient_clip: 1.0
+  mixed_precision: true
+  num_workers: 4
+  pin_memory: true
+  
+  # Steps
+  total_steps: 200000
+  save_interval: 5000
+  eval_interval: 5000
+  log_interval: 100
+  sample_interval: 10000
+  
+  # Checkpointing
+  checkpoint_dir: "./checkpoints"
+  keep_last_n: 5
+  resume_from: null  # Path to checkpoint to resume from
+  
+  # Optimizer
+  optimizer: "adamw"
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1e-8
+  
+  # LR Schedule
+  lr_schedule: "cosine"  # "constant", "cosine", "linear"
+  warmup_steps: 5000
+  min_lr: 1e-6
+
+# Evaluation Configuration
+evaluation:
+  # Protocols
+  protocols:
+    - "controlled"
+    - "realistic"
+  
+  # Metrics
+  metrics:
+    - "psnr"
+    - "ssim"
+    - "lpips"
+    - "preservation_error"
+    - "classifier_agreement"
+    - "diversity"
+    - "uncertainty"
+  
+  # Sampling
+  num_samples_per_image: 5  # For uncertainty estimation
+  ddim_steps: 250
+  ddim_eta: 0.0
+  
+  # Downstream Classifier (EuroSAT)
+  eurosat:
+    model_path: "./checkpoints/eurosat_classifier.pth"
+    num_classes: 10
+    input_size: 64
+    batch_size: 32
+  
+  # Cloud coverage analysis
+  analyze_by_coverage: true
+  coverage_bins:
+    - [0, 0.3]
+    - [0.3, 0.6]
+    - [0.6, 1.0]
+
+# Logging Configuration
+logging:
+  use_wandb: false
+  wandb_project: "EcoRestore-Gen"
+  wandb_entity: null
+  log_dir: "./logs"
+  log_images: true
+  num_log_images: 8
+
+# Hardware Configuration
+hardware:
+  device: "cuda"  # "cuda", "cpu", "mps"
+  num_gpus: 1
+  distributed: false
+  seed: 42

@@ -1,0 +1,9 @@
+data/raw/
+data/processed/
+checkpoints/
+evaluation_results/
+logs/
+__pycache__/
+*.pyc
+*.pth
+*.tar.gz
