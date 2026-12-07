@@ -200,13 +200,13 @@ class Trainer:
                 return step / warmup_steps
             progress = (step - warmup_steps) / max(1, total_steps - warmup_steps)
             if train_config['lr_schedule'] == 'cosine':
-                return min_lr / train_config['learning_rate'] + \
-                       (1 - min_lr / train_config['learning_rate']) * 0.5 * (1 + math.cos(math.pi * progress))
+                return min_lr / base_lr + \
+                       (1 - min_lr / base_lr) * 0.5 * (1 + math.cos(math.pi * progress))
             elif train_config['lr_schedule'] == 'linear':
-                return max(min_lr / train_config['learning_rate'], 1 - progress)
+                return max(min_lr / base_lr, 1 - progress)
             return 1.0
         
-                self.scheduler = optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda)
+        self.scheduler = optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda)
     
     def _setup_logging(self):
         self.log_dir = Path(self.config['logging']['log_dir'])
