@@ -433,7 +433,7 @@ class GaussianDiffusion:
         num_timesteps: int = 1000,
         beta_schedule: str = "cosine",
         loss_type: str = "mse",
-        device: str = "cuda",
+        device: str = "cpu",
     ):
         self.model = model
         self.num_timesteps = num_timesteps
@@ -535,9 +535,9 @@ class GaussianDiffusion:
         img = torch.randn(shape, device=device)
         
         # DDIM timestep sequence
-        c = self.num_timesteps // ddim_steps
+        c = max(1, self.num_timesteps // ddim_steps)
         ddim_timesteps = list(range(0, self.num_timesteps, c))[::-1]
-        ddim_timesteps_prev = [-1] + ddim_timesteps[:-1]
+        ddim_timesteps_prev = ddim_timesteps[1:] + [-1]
         
         if progress:
             from tqdm import tqdm
@@ -620,7 +620,7 @@ def create_diffusion(config_dict: dict, model: UNetModel) -> GaussianDiffusion:
         num_timesteps=diffusion_config.get('diffusion_steps', 1000),
         beta_schedule=diffusion_config.get('noise_schedule', 'cosine'),
         loss_type=diffusion_config.get('loss_type', 'mse'),
-        device=training_config.get('device', 'cuda'),
+        device=config_dict.get('hardware', {}).get('device', 'cuda'),
     )
 
 

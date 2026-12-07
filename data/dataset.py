@@ -131,7 +131,7 @@ class EcoRestoreDataset(Dataset):
         # Convert to tensors
         image = self.to_tensor(image=image)['image']  # (C, H, W)
         cloudy_image = self.to_tensor(image=cloudy_image)['image']
-        cloud_mask = torch.from_numpy(cloud_mask).unsqueeze(0).float()  # (1, H, W)
+        cloud_mask = torch.from_numpy(cloud_mask.copy()).unsqueeze(0).float()  # (1, H, W)
         
         # Ensure correct range [0, 1]
         image = torch.clamp(image, 0, 1)

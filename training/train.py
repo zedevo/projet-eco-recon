@@ -23,6 +23,8 @@ import argparse
 import yaml
 import json
 import time
+import numpy as np
+import math
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from dataclasses import dataclass, asdict
@@ -204,8 +206,7 @@ class Trainer:
                 return max(min_lr / train_config['learning_rate'], 1 - progress)
             return 1.0
         
-        import math
-        self.scheduler = optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda)
+                self.scheduler = optim.lr_scheduler.LambdaLR(self.optimizer, lr_lambda)
     
     def _setup_logging(self):
         self.log_dir = Path(self.config['logging']['log_dir'])
@@ -384,7 +385,7 @@ class Trainer:
     def load_checkpoint(self, path: str):
         """Load training checkpoint."""
         print(f"Loading checkpoint from {path}")
-        checkpoint = torch.load(path, map_location=self.device)
+        checkpoint = torch.load(path, map_location=self.device, weights_only=False)
         
         self.model.load_state_dict(checkpoint['model_state'])
         self.ema.load_state_dict(checkpoint['ema_state'])
