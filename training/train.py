@@ -194,6 +194,7 @@ class Trainer:
         total_steps = train_config['total_steps']
         warmup_steps = train_config['warmup_steps']
         min_lr = float(train_config['min_lr'])
+        base_lr = float(train_config['learning_rate'])
         
         def lr_lambda(step):
             if step < warmup_steps:
