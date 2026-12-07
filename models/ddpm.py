@@ -620,7 +620,7 @@ def create_diffusion(config_dict: dict, model: UNetModel) -> GaussianDiffusion:
         num_timesteps=diffusion_config.get('diffusion_steps', 1000),
         beta_schedule=diffusion_config.get('noise_schedule', 'cosine'),
         loss_type=diffusion_config.get('loss_type', 'mse'),
-        device=config_dict.get('hardware', {}).get('device', 'cuda'),
+        device=config_dict.get('hardware', {}).get('device', 'cuda') if __import__('torch').cuda.is_available() else 'cpu',
     )
 
 
