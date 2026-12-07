@@ -85,10 +85,13 @@ def get_sen12mscr_urls(roi_regions: List[str], seasons: List[str]) -> List[Dict]
 
 def extract_roi_from_path(filepath: Path) -> str:
     """Extract ROI name from file path."""
-    parts = filepath.parts
-    for i, part in enumerate(parts):
+    import re
+    for part in filepath.parts:
         if part.startswith('ROI_'):
             return part
+        m = re.match(r'^s2(?:_cloudy)?_(\d+)$', part)
+        if m:
+            return f"ROI_{m.group(1)}"
     return "unknown"
 
 
@@ -246,8 +249,8 @@ def process_sen12mscr_tile(
     
     try:
         with rasterio.open(tile_path) as src:
-            # Read RGB bands (B4, B3, B2) - assuming band order
-            image = src.read([1, 2, 3])  # Adjust band indices if needed
+            # Read RGB bands (B4, B3, B2)
+            image = src.read([4, 3, 2])
             image = np.transpose(image, (1, 2, 0))  # (C, H, W) -> (H, W, C)
             
             # Normalize

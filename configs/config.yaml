@@ -10,7 +10,7 @@ data:
   download_dir: "./data/raw"
   processed_dir: "./data/processed"
   crop_size: 128
-  stride: 64
+  stride: 128
   cloud_coverage_bins:
     - [0, 0.3]
     - [0.3, 0.6]
