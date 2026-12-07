@@ -103,8 +103,9 @@ class AttentionBlock(nn.Module):
     
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         b, c, *spatial = x.shape
-        x = x.reshape(b, c, -1)
+        x_in = x
         qkv = self.qkv(self.norm(x))
+        qkv = qkv.reshape(b, 3 * c, -1)
         q, k, v = qkv.chunk(3, dim=1)
         
         scale = 1 / math.sqrt(math.sqrt(c // self.num_heads))
@@ -119,9 +120,9 @@ class AttentionBlock(nn.Module):
         attn = attn.softmax(dim=-1)
         
         out = torch.einsum("bts,bcs->bct", attn, v)
-        out = out.reshape(b, c, -1)
+        out = out.reshape(b, c, *spatial)
         out = self.proj(out)
-        return (x + out).reshape(b, c, *spatial)
+        return (x_in + out).reshape(b, c, *spatial)
 
 
 class ResBlock(nn.Module):
@@ -358,7 +359,8 @@ class UNetModel(nn.Module):
         # Downsampling
         hs = []
         for module in self.input_blocks:
-            h = module(h) if not isinstance(module, nn.Sequential) or len(module) > 1 else module(h, emb) if hasattr(module[0], 'forward') and 'emb' in module[0].forward.__code__.co_varnames else module(h)
+            if not isinstance(module, nn.Sequential):
+                h = module(h)
             # Handle ResBlock which needs emb
             if isinstance(module, nn.Sequential):
                 for layer in module:
@@ -389,7 +391,10 @@ class UNetModel(nn.Module):
 
 def create_model(config_dict: dict) -> UNetModel:
     """Factory function to create model from config dict."""
-    model_config = ModelConfig(**config_dict.get('model', {}))
+    import dataclasses
+    valid_fields = {f.name for f in dataclasses.fields(ModelConfig)}
+    model_kwargs = {k: v for k, v in config_dict.get('model', {}).items() if k in valid_fields}
+    model_config = ModelConfig(**model_kwargs)
     return UNetModel(model_config)
 
 

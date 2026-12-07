@@ -264,7 +264,6 @@ def get_dataloaders(config: dict) -> Tuple[DataLoader, DataLoader, DataLoader]:
         split='train',
         crop_size=data_config['crop_size'],
         augment=True,
-        protocol='controlled',
         cloud_coverage_range=(0.0, 1.0)
     )
     
@@ -274,7 +273,6 @@ def get_dataloaders(config: dict) -> Tuple[DataLoader, DataLoader, DataLoader]:
         split='val',
         crop_size=data_config['crop_size'],
         augment=False,
-        protocol='controlled',
         cloud_coverage_range=(0.0, 1.0)
     )
     
@@ -284,7 +282,6 @@ def get_dataloaders(config: dict) -> Tuple[DataLoader, DataLoader, DataLoader]:
         split='test',
         crop_size=data_config['crop_size'],
         augment=False,
-        protocol='controlled',
         cloud_coverage_range=(0.0, 1.0)
     )
     

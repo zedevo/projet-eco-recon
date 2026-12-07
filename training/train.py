@@ -182,16 +182,16 @@ class Trainer:
         
         self.optimizer = optim.AdamW(
             self.model.parameters(),
-            lr=train_config['learning_rate'],
+            lr=float(train_config['learning_rate']),
             weight_decay=train_config['weight_decay'],
             betas=(train_config['beta1'], train_config['beta2']),
-            eps=train_config['eps'],
+            eps=float(train_config['eps']),
         )
         
         # LR scheduler
         total_steps = train_config['total_steps']
         warmup_steps = train_config['warmup_steps']
-        min_lr = train_config['min_lr']
+        min_lr = float(train_config['min_lr'])
         
         def lr_lambda(step):
             if step < warmup_steps:
