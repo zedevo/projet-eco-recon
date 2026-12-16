@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import tarfile
 import csv
+import argparse
 from pathlib import Path
 from typing import List, Dict, Tuple
 from collections import defaultdict
@@ -79,10 +80,10 @@ OFFICIAL_SPLITS = {
 CROP_SIZE = 128
 PATCH_SIZE = 256
 OVERLAP = 0.5
-STRIDE_256 = int(PATCH_SIZE * (1 - OVERLAP))  # 128
-STRIDE_128 = CROP_SIZE // 2  # 64
-NORMALIZE_METHOD = 'resnet'  # clip at 2000 -> [-1, 1]
-ROIS_PER_SEASON = 6
+STRIDE_256 = int(PATCH_SIZE * (1 - OVERLAP))
+STRIDE_128 = CROP_SIZE // 2
+NORMALIZE_METHOD = 'resnet'
+DEFAULT_ROIS_PER_SEASON = 6
 
 # ============================================================
 # UTILITY FUNCTIONS
@@ -97,15 +98,13 @@ def create_cloud_detector():
 
 
 def generate_cloud_mask_s2cloudless(image_13band: np.ndarray, detector) -> np.ndarray:
-    """Generate cloud mask using s2cloudless (expects 13-band image H,W,13)."""
     if detector is None:
-        # Fallback: brightness threshold on RGB
         rgb = image_13band[:, :, [3, 2, 1]]
         brightness = np.mean(rgb, axis=2)
         return (brightness > 0.2).astype(np.uint8)
     
     img_norm = np.clip(image_13band, 0, 10000) / 10000.0
-    img_input = img_norm[None, ...]  # (1, H, W, 13)
+    img_input = img_norm[None, ...]
     cloud_prob = detector.get_cloud_probability_maps(img_input)[0, ...]
     cloud_prob[cloud_prob < 0.5] = 0
     cloud_prob = gaussian_filter(cloud_prob, sigma=2).astype(np.float32)
@@ -113,13 +112,12 @@ def generate_cloud_mask_s2cloudless(image_13band: np.ndarray, detector) -> np.nd
 
 
 def normalize_reflectance(image: np.ndarray, method: str = 'resnet') -> np.ndarray:
-    """Normalize Sentinel-2 reflectance."""
     image = np.clip(image, 0, 10000).astype(np.float32)
     if method == 'resnet':
-        image = image / 2000.0          # [0, 5]
-        image = (image / 5.0) * 2.0 - 1.0  # [-1, 1]
+        image = image / 2000.0
+        image = (image / 5.0) * 2.0 - 1.0
     else:
-        image = image / 10000.0         # [0, 1]
+        image = image / 10000.0
     return image
 
 
@@ -127,32 +125,31 @@ def extract_patches_256_then_128(
     clear_rgb: np.ndarray,
     cloudy_rgb: np.ndarray,
     cloud_mask: np.ndarray,
-    patch_size: int = PATCH_SIZE,
-    overlap: float = OVERLAP,
-    crop_size: int = CROP_SIZE,
+    patch_size: int = 256,
+    overlap: float = 0.5,
+    crop_size: int = 128,
     min_valid_ratio: float = 0.1
 ) -> List[Dict]:
-    """Extract 256x256 patches with 50% overlap, then 128x128 sub-crops."""
     h, w = clear_rgb.shape[:2]
     stride_256 = int(patch_size * (1 - overlap))
     stride_128 = crop_size // 2
     crops = []
     patch_id = 0
     
-    for y in range(0, h - patch_size + 1, stride_256):
-        for x in range(0, w - patch_size + 1, stride_256):
+    for y in range(0, h - patch_size + 1, int(patch_size * (1 - overlap))):
+        for x in range(0, w - patch_size + 1, int(patch_size * (1 - overlap))):
             patch_clear = clear_rgb[y:y+patch_size, x:x+patch_size]
             patch_cloudy = cloudy_rgb[y:y+patch_size, x:x+patch_size]
             patch_mask = cloud_mask[y:y+patch_size, x:x+patch_size]
             
-            for cy in range(0, patch_size - crop_size + 1, stride_128):
-                for cx in range(0, patch_size - crop_size + 1, stride_128):
-                    c_clear = patch_clear[cy:cy+crop_size, cx:cx+crop_size]
-                    c_cloudy = patch_cloudy[cy:cy+crop_size, cx:cx+crop_size]
-                    c_mask = patch_mask[cy:cy+crop_size, cx:cx+crop_size]
+            for cy in range(0, patch_size - 128 + 1, 64):
+                for cx in range(0, patch_size - 128 + 1, 64):
+                    c_clear = patch_clear[cy:cy+128, cx:cx+128]
+                    c_cloudy = patch_cloudy[cy:cy+128, cx:cx+128]
+                    c_mask = patch_mask[cy:cy+128, cx:cx+128]
                     
                     valid_ratio = 1.0 - np.mean(c_mask)
-                    if valid_ratio < min_valid_ratio:
+                    if valid_ratio < 0.1:
                         continue
                     
                     cloud_cov = float(np.mean(c_mask))
@@ -166,7 +163,7 @@ def extract_patches_256_then_128(
                             'x_256': x, 'y_256': y,
                             'x_128': cx, 'y_128': cy,
                             'patch_size': patch_size,
-                            'crop_size': crop_size,
+                            'crop_size': 128,
                             'cloud_coverage': cloud_cov,
                             'valid_ratio': valid_ratio
                         }
@@ -175,8 +172,7 @@ def extract_patches_256_then_128(
     return crops
 
 
-def select_rois(season: str, n: int = ROIS_PER_SEASON) -> list:
-    """Select n ROIs: prioritize official test, then val, then train pool."""
+def select_rois(season: str, n: int = 6) -> list:
     splits = OFFICIAL_SPLITS[season]
     selected = []
     for roi in splits['test']:
@@ -195,44 +191,41 @@ def select_rois(season: str, n: int = ROIS_PER_SEASON) -> list:
 
 
 def download_season_archives(season: str, raw_dir: Path) -> bool:
-    """Download clear + cloudy archives for a season via FTP."""
     prefix = SEASON_MAP[season]
-    clear_arch = f'ROIs{prefix}_{season}_s2.tar.gz'
-    cloudy_arch = f'ROIs{prefix}_{season}_s2_cloudy.tar.gz'
+    clear_arch = f'ROIs{SEASON_MAP[season]}_{season}_s2.tar.gz'
+    cloudy_arch = f'ROIs{SEASON_MAP[season]}_{season}_s2_cloudy.tar.gz'
     
     success = True
     for arch_name in [clear_arch, cloudy_arch]:
-        arch_path = raw_dir / arch_name
+        arch_path = Path(raw_dir) / arch_name
         if arch_path.exists():
             print(f'  {arch_name} already exists, skipping download')
             continue
         
         url = BASE_URL + arch_name
         print(f'  Downloading {arch_name}...')
-        # Use wget with passive FTP, resume, retries
         result = subprocess.run([
             'wget', '-c', '--timeout=60', '--tries=3', '--passive-ftp',
-            '-P', str(raw_dir), url
+            '-P', str(raw_dir), BASE_URL + arch_name
         ], capture_output=True, text=True)
         
         if result.returncode != 0:
             print(f'  FAILED: {result.stderr}')
-            success = False
+            return False
         else:
             print(f'  Downloaded {arch_name}')
-    return success
+    return True
 
 
 def extract_archives(season: str, raw_dir: Path):
-    """Extract and clean up season archives."""
     prefix = SEASON_MAP[season]
-    for arch_name in [f'ROIs{prefix}_{season}_s2.tar.gz', f'ROIs{prefix}_{season}_s2_cloudy.tar.gz']:
-        arch_path = raw_dir / arch_name
+    for arch_name in [f'ROIs{SEASON_MAP[season]}_{season}_s2.tar.gz', f'ROIs{SEASON_MAP[season]}_{season}_s2_cloudy.tar.gz']:
+        arch_path = Path(raw_dir) / arch_name
         if arch_path.exists():
             print(f'  Extracting {arch_name}...')
             with tarfile.open(arch_path, 'r:gz') as tf:
                 tf.extractall(raw_dir)
-            arch_path.unlink()  # delete archive after extract
+            arch_path.unlink()
 
 
 def process_roi(
@@ -242,13 +235,11 @@ def process_roi(
     season: str,
     roi_name: str
 ) -> List[Dict]:
-    """Process all paired tiles in one ROI directory."""
     all_crops = []
     
     clear_tiles = list(roi_clear_dir.rglob('*.tif')) + list(roi_clear_dir.rglob('*.tiff'))
     cloudy_tiles = list(roi_cloudy_dir.rglob('*.tif')) + list(roi_cloudy_dir.rglob('*.tiff'))
     
-    # Index cloudy tiles by patch ID
     cloudy_by_patch = {}
     for ct in cloudy_tiles:
         stem = ct.stem
@@ -267,22 +258,17 @@ def process_roi(
         
         try:
             with rasterio.open(clear_tile) as src_clear, rasterio.open(cloudy_tile) as src_cloudy:
-                # Read all 13 bands
-                clear_13 = np.transpose(src_clear.read(), (1, 2, 0))      # (H, W, 13)
+                clear_13 = np.transpose(src_clear.read(), (1, 2, 0))
                 cloudy_13 = np.transpose(src_cloudy.read(), (1, 2, 0))
                 
-                # Cloud mask from cloudy 13-band
                 cloud_mask = generate_cloud_mask_s2cloudless(cloudy_13, cloud_detector)
                 
-                # Extract RGB (B4, B3, B2 = indices 3, 2, 1)
                 clear_rgb = clear_13[:, :, [3, 2, 1]]
                 cloudy_rgb = cloudy_13[:, :, [3, 2, 1]]
                 
-                # Normalize to [-1, 1]
-                clear_rgb = normalize_reflectance(clear_rgb, NORMALIZE_METHOD)
-                cloudy_rgb = normalize_reflectance(cloudy_rgb, NORMALIZE_METHOD)
+                clear_rgb = normalize_reflectance(clear_rgb, 'resnet')
+                cloudy_rgb = normalize_reflectance(cloudy_rgb, 'resnet')
                 
-                # Extract 256->128 crops
                 crops = extract_patches_256_then_128(clear_rgb, cloudy_rgb, cloud_mask)
                 
                 for c in crops:
@@ -300,7 +286,6 @@ def process_roi(
 
 
 def save_processed_data(crops_data: List[Dict], output_dir: Path, split: str, metadata_csv_path: Path):
-    """Save crops as NPZ + update metadata CSV."""
     output_dir.mkdir(parents=True, exist_ok=True)
     
     csv_exists = metadata_csv_path.exists()
@@ -332,24 +317,18 @@ def save_processed_data(crops_data: List[Dict], output_dir: Path, split: str, me
         ])
     csv_file.close()
     
-    # JSON index
     metadata = [c['metadata'] for c in crops_data]
     with open(output_dir / f'{split}_metadata.json', 'w') as f:
         json.dump(metadata, f, indent=2)
 
 
-# ============================================================
-# MAIN
-# ============================================================
-
 def main():
-    import argparse
     parser = argparse.ArgumentParser(description='Process SEN12MS-CR locally')
     parser.add_argument('--data-dir', type=str, required=True,
                        help='Path to EcoRestore_Gen/data directory (contains raw/)')
     parser.add_argument('--out-dir', type=str, required=True,
                        help='Output directory for processed crops')
-    parser.add_argument('--rois-per-season', type=int, default=ROIS_PER_SEASON,
+    parser.add_argument('--rois-per-season', type=int, default=6,
                        help='Number of ROIs per season (default: 6)')
     parser.add_argument('--seasons', nargs='+', default=['spring', 'summer', 'fall', 'winter'],
                        help='Seasons to process')
@@ -359,74 +338,64 @@ def main():
                        help='Skip extraction, assume already extracted')
     args = parser.parse_args()
     
-    global ROIS_PER_SEASON
-    ROIS_PER_SEASON = args.rois_per_season
-    
     data_dir = Path(args.data_dir)
-    raw_dir = data_dir / 'raw'
+    raw_dir = Path(args.data_dir) / 'raw'
     out_dir = Path(args.out_dir)
     
     if not raw_dir.exists():
         print(f'ERROR: Raw data directory not found: {raw_dir}')
         sys.exit(1)
     
-    # Verify winter raw exists
     winter_clear = raw_dir / 'ROIs2017_winter_s2'
     winter_cloudy = raw_dir / 'ROIs2017_winter_s2_cloudy'
     if not winter_clear.exists() or not winter_cloudy.exists():
         print(f'ERROR: Winter raw data not found in {raw_dir}')
         sys.exit(1)
     
-    print(f'Data dir: {data_dir}')
-    print(f'Output dir: {out_dir}')
+    print(f'Data dir: {args.data_dir}')
+    print(f'Output dir: {args.out_dir}')
     print(f'Seasons: {args.seasons}')
     print(f'ROIs per season: {args.rois_per_season}')
     
-    # Clean output
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True)
+    if Path(args.out_dir).exists():
+        shutil.rmtree(args.out_dir)
+    Path(args.out_dir).mkdir(parents=True)
     
-    metadata_csv = out_dir / 'metadata.csv'
+    metadata_csv = Path(args.out_dir) / 'metadata.csv'
     if metadata_csv.exists():
         metadata_csv.unlink()
     
-    # Cloud detector
     cloud_detector = create_cloud_detector()
     if cloud_detector:
         print('Using s2cloudless for cloud detection')
     else:
         print('WARNING: s2cloudless not available, using threshold fallback')
     
-    # Process each season
     all_splits = defaultdict(list)
     
     for season in args.seasons:
         print(f'\n=== {season.upper()} ===')
         
         if season != 'winter':
-            # Download & extract other seasons
             if not args.skip_download:
-                if not download_season_archives(season, raw_dir):
+                if not download_season_archives(season, Path(args.data_dir) / 'raw'):
                     print(f'  WARNING: Download failed for {season}, skipping...')
                     continue
             if not args.skip_extract:
-                extract_archives(season, raw_dir)
+                extract_archives(season, Path(args.data_dir) / 'raw')
         
-        # Select ROIs
         selected = select_rois(season, args.rois_per_season)
         print(f'  Selected ROIs: {selected}')
         
-        # Process each ROI
-        prefix = SEASON_MAP[season]
-        clear_base = raw_dir / f'ROIs{prefix}_{season}_s2'
-        cloudy_base = raw_dir / f'ROIs{prefix}_{season}_s2_cloudy'
+        prefix = {'spring': '1158', 'summer': '1868', 'fall': '1970', 'winter': '2017'}[season]
+        clear_base = Path(args.data_dir) / 'raw' / f'ROIs{prefix}_{season}_s2'
+        cloudy_base = Path(args.data_dir) / 'raw' / f'ROIs{prefix}_{season}_s2_cloudy'
         
         if not clear_base.exists() or not cloudy_base.exists():
             print(f'  Raw data not found for {season}, skipping...')
             continue
         
-        for split_tag, roi_name in selected:
+        for split_tag, roi_name in select_rois(season, args.rois_per_season):
             roi_clear = clear_base / roi_name
             roi_cloudy = cloudy_base / roi_name.replace('s2_', 's2_cloudy_')
             
@@ -435,29 +404,24 @@ def main():
                 continue
             
             print(f'  Processing {roi_name} -> {split_tag}')
-            crops = process_roi(roi_clear, roi_cloudy, cloud_detector, season, roi_name.replace('s2_', ''))
+            crops = process_roi(roi_clear, roi_cloudy, create_cloud_detector(), season, roi_name.replace('s2_', ''))
             
             for c in crops:
                 c['metadata']['split'] = split_tag
-            all_splits[split_tag].extend(crops)
-            print(f'    -> {len(crops)} crops')
+            
+            # Save directly to avoid memory issues
+            out_dir = Path(sys.argv[sys.argv.index('--out-dir') + 1]) if '--out-dir' in sys.argv else Path('data/processed_multiseason')
+            save_processed_data(crops, out_dir / split_tag, split_tag, Path(args.out_dir) / 'metadata.csv')
+            print(f'    -> {len(crops)} crops saved to {split_tag}/')
         
-        # Clean up raw for non-winter seasons to save space
         if season != 'winter':
             shutil.rmtree(clear_base, ignore_errors=True)
             shutil.rmtree(cloudy_base, ignore_errors=True)
             print(f'  {season} raw cleaned up')
     
-    # Save all splits
-    for split_name, crops in all_splits.items():
-        if crops:
-            save_processed_data(crops, out_dir / split_name, split_name, metadata_csv)
-            print(f'Saved {len(crops)} crops to {split_name}/')
-        else:
-            print(f'WARNING: No crops for {split_name}')
-    
     # Partition info
     partition_info = {}
+    out_dir = Path(args.out_dir)
     for split in ['train', 'val', 'test']:
         split_dir = out_dir / split
         rois = set()
@@ -472,9 +436,10 @@ def main():
         json.dump(partition_info, f, indent=2)
     
     print(f'\n=== DONE ===')
-    print(f'Output: {out_dir}')
+    print(f'Output: {args.out_dir}')
     for k, v in partition_info.items():
         print(f'  {k}: {len(v)} ROIs - {v}')
+
 
 if __name__ == '__main__':
     main()
